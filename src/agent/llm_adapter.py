@@ -43,6 +43,7 @@ from src.llm.backend_registry import (
 )
 from src.llm.generation_backend import GenerationError, GenerationErrorCode
 from src.llm.generation_params import apply_litellm_generation_params, resolve_litellm_wire_model
+from src.llm.retry_policy import apply_transient_retries
 from src.llm.usage import attach_message_hmacs, extract_usage_payload, normalize_litellm_usage
 from src.llm.provider_cache import (
     build_provider_cache_route_context,
@@ -774,7 +775,7 @@ class LLMToolAdapter:
             # providers like groq/ or bedrock/ that are not in the Router
             # model_list even when channel mode is active)
             response = call_litellm_with_param_recovery(
-                lambda kwargs: litellm.completion(**kwargs),
+                lambda kwargs: litellm.completion(**apply_transient_retries(kwargs)),
                 model=model,
                 call_kwargs=call_kwargs,
                 model_list=recovery_model_list,

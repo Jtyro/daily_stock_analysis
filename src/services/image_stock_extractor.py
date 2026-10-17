@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.config import Config, channel_allows_empty_api_key, get_config
 from src.llm.hermes import route_has_hermes
+from src.llm.retry_policy import apply_transient_retries
 
 logger = logging.getLogger(__name__)
 
@@ -336,7 +337,8 @@ def _call_litellm_vision(image_b64: str, mime_type: str, api_key: Optional[str] 
     if getattr(litellm, "completion", None) is None:
         import litellm as litellm_module
         litellm = litellm_module
-    response = litellm.completion(**call_kwargs)
+    # 瞬时故障（限流/超时/5xx）重试，避免图片识别因一次网络抖动直接失败
+    response = litellm.completion(**apply_transient_retries(call_kwargs))
     if response and response.choices and response.choices[0].message.content:
         return response.choices[0].message.content
     raise ValueError("LiteLLM vision returned empty response")

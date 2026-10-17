@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from src.config import apply_litellm_api_surface
 from src.llm.errors import call_litellm_with_param_recovery
 from src.llm.generation_params import apply_litellm_generation_params
+from src.llm.retry_policy import apply_transient_retries
 from src.services.screening.models import Pick
 from src.services.screening.normalize import (
     bounded_float as _bounded_float,
@@ -612,7 +613,6 @@ def _call_llm(
         ):
             kwargs["messages"] = messages
             kwargs["timeout"] = timeout_sec
-            kwargs["num_retries"] = 0
             if max_tokens is not None and int(max_tokens) > 0:
                 kwargs["max_tokens"] = int(max_tokens)
             if json_mode:
@@ -622,6 +622,8 @@ def _call_llm(
                 model=candidate_model,
                 temperature=temperature,
             )
+            # 瞬时故障（限流/超时/5xx）重试一次以上，避免直接退化为本地因子评分
+            kwargs = apply_transient_retries(kwargs)
             try:
                 response = _call_screening_litellm_completion(
                     lambda request_kwargs: litellm.completion(**request_kwargs),
@@ -994,7 +996,6 @@ def _call_litellm_router(
                 "model": model,
                 "messages": messages,
                 "timeout": timeout_sec,
-                "num_retries": 0,
             }
             if max_tokens is not None and int(max_tokens) > 0:
                 kwargs["max_tokens"] = int(max_tokens)
@@ -1006,6 +1007,8 @@ def _call_litellm_router(
                 temperature=temperature,
                 model_list=model_list,
             )
+            # 瞬时故障（限流/超时/5xx）重试一次以上，避免直接退化为本地因子评分
+            kwargs = apply_transient_retries(kwargs)
             try:
                 response = _call_screening_litellm_completion(
                     lambda request_kwargs: router.completion(**request_kwargs),

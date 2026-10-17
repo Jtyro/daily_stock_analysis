@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [改进] LLM 调用统一补齐瞬时故障重试：选股排序、无 Router 时的直连回退、Hermes、Agent 直连与图片识别此前在限流／超时／5xx 上不重试，现与 Router 一致重试 2 次；空响应不属于异常，不在该重试范围内。
+
 - [新功能] 新增 `scripts/dsa-start.ps1` / `dsa-start.cmd` 一键启动器，支持 start／stop／restart／status，并统一由 `DSA-Service` 计划任务承载手动启动与登录自启，避免出现重复实例。
 - [新功能] 新增 `scripts/screen_push.py`，复用内置选股引擎（可指定策略／市场／返回数量）并把结果推送到已配置的通知渠道，适合由计划任务在交易日定时执行。
 - [改进] 服务启动改为经 `scripts/run-service.cmd` 用 `pythonw` 运行，使服务进程不持有控制台；此前关闭承载它的控制台窗口会以控制台控制事件终止服务。

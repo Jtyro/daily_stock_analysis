@@ -51,6 +51,7 @@ from src.llm.hermes import (
     sanitize_hermes_error_text,
 )
 from src.llm.generation_params import apply_litellm_generation_params
+from src.llm.retry_policy import apply_transient_retries
 from src.llm.errors import call_litellm_with_param_recovery
 from src.llm.backend_registry import (
     LOCAL_CLI_GENERATION_BACKEND_IDS,
@@ -3102,7 +3103,7 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
             hermes_kwargs.pop("api_base", None)
             with open_hermes_no_proxy_client(api_key=api_key, base_url=base_url, timeout=timeout) as client:
                 hermes_kwargs["client"] = client
-                return litellm.completion(**hermes_kwargs)
+                return litellm.completion(**apply_transient_retries(hermes_kwargs))
 
         wire_models = resolve_fallback_litellm_wire_models(model, config.llm_model_list)
         register_fallback_model_pricing(wire_models)
@@ -3116,7 +3117,8 @@ Output strictly in the following JSON format. This is a complete Decision Dashbo
         if keys:
             effective_kwargs["api_key"] = keys[0]
         effective_kwargs.update(extra_litellm_params(model, config))
-        return litellm.completion(**effective_kwargs)
+        # 无 Router 时的直连回退：补上瞬时故障重试，与 Router(num_retries=2) 保持一致
+        return litellm.completion(**apply_transient_retries(effective_kwargs))
 
     def _normalize_usage(
         self,

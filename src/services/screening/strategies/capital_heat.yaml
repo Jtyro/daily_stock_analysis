@@ -21,6 +21,8 @@ screening:
   market_scope: [cn]
   hard_filters:
     exclude_st: true
+    # 排除科创板(688)与创业板(300/301)：±20% 涨跌幅，波动过大
+    exclude_kc_cy: true
     amount_min: 300000000
     turnover_rate_min: 2.0
     volume_ratio_min: 1.5

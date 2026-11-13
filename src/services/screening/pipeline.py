@@ -119,7 +119,7 @@ def screen(
     degradation: list[str] = []
 
     # 1. Load strategy
-    strategies = load_all_strategies(config.strategies_dir)
+    strategies = load_all_strategies(config.strategies_dir, config.extra_strategies_dir)
     if strategy not in strategies:
         available = ", ".join(strategies.keys()) or "(none)"
         raise ValueError(f"Strategy '{strategy}' not found. Available: {available}")

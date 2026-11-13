@@ -1,0 +1,92 @@
+# 上升趋势回调选股策略
+# 基于 shrink_pullback 的因子结构，把「缩量回踩」换成显式的「连续下跌」条件。
+name: uptrend_pullback
+display_name: 上升趋势回调
+description: 中期上升趋势中已连续下跌 2~3 日的回调，博弈趋势延续的低吸机会
+version: "1.0"
+category: trend
+tags: [trend, pullback, consecutive_down, daily_k]
+analysis_skills: [shrink_pullback]
+style:
+  risk_profile: balanced
+  holding_period: swing
+  execution_style: pullback_continuation
+  market_regime: [risk_on, trend]
+  capital_profile: medium_liquidity
+  ui_badge: 回调
+
+screening:
+  enabled: true
+  market_scope: [cn]
+  hard_filters:
+    exclude_st: true
+    # 排除科创板(688)与创业板(300/301)：±20% 涨跌幅，波动过大
+    exclude_kc_cy: true
+    # 门槛：成交额 2 亿 + 换手率 1%，保证可成交性。
+    # 该策略命中率约 0.18%（565 只池子约出 1 只），池子收窄会直接导致选不出票，
+    # 因此不靠缩池子控时，而是收盘后运行（无时限压力）+ 提高日线增强并发。
+    amount_min: 200000000
+    turnover_rate_min: 1.0
+    # 快照阶段先筛掉今日上涨的标的（日线增强只覆盖按动量排序的前 N 只，
+    # 若不先收窄，上升趋势的票很难进入增强名单）
+    change_pct_max: -0.3
+    # 上升趋势（中期结构未破坏）
+    require_ma_bullish: true
+    require_price_above_ma20: true
+    change_60d_min: 10.0
+    macd_status_whitelist: [bullish, neutral]
+    # 已经是连续第 2~3 天下跌：太少还没回调，太多可能趋势转坏
+    consecutive_down_days_min: 2
+    consecutive_down_days_max: 3
+    # 回调幅度可控：仍在 MA20 之上，但离得不远
+    pullback_to_ma20_pct_min: 0.0
+    pullback_to_ma20_pct_max: 12.0
+    # 回调应是缩量而非恐慌出逃
+    volume_ratio_20d_max: 1.8
+    # 排除波动过大与近期深度回撤的标的
+    volatility_20d_pct_max: 45.0
+    max_drawdown_20d_pct_min: -12.0
+    atr_20_pct_max: 6.5
+  tech_weight: 0.5
+  factor_weights:
+    momentum: 0.32
+    stability: 0.22
+    activity: 0.18
+    liquidity: 0.15
+    value: 0.08
+    reversal: 0.05
+  scoring_profile:
+    momentum_60d_overheat_pct: 40.0
+    momentum_chase_start_pct: 5.0
+    momentum_chase_penalty_slope: 14.0
+    activity_ideal_volume_ratio: 1.0
+    activity_ideal_turnover_rate: 2.5
+    activity_high_volume_ratio: 4.5
+    stability_hot_change_pct: 5.5
+    stability_high_volatility_pct: 40.0
+    stability_max_drawdown_floor_pct: -10.0
+    stability_high_atr_pct: 5.5
+  risk_profile:
+    chase_change_pct: 6.5
+    abnormal_volume_ratio: 4.5
+    high_turnover_rate: 12.0
+    weak_signal_score: 55.0
+  portfolio_profile:
+    max_same_bucket: 1
+    concentration_penalty: 4.0
+    buckets:
+      金融: [券商, 银行, 保险]
+      AI算力: [AI算力, 算力, 数据中心, 服务器, 光模块]
+      新能源: [新能源, 光伏, 锂电, 电池, 储能]
+      周期: [钢铁, 煤炭, 有色, 化工]
+      机器人: [机器人, 减速器, 执行器, 伺服]
+  scorecard_profile:
+    capital_confirmed_bonus: 1.4
+    volume_spike_ratio: 4.5
+  ranking_hints: |
+    在「上升趋势 + 连续下跌回调」的候选中，优先关注：
+    1. 中期趋势结构完好（均线多头、60 日仍明显上涨），只是短期回调
+    2. 回调缩量，说明是洗盘而非出货
+    3. 尚未跌破 MA20，且离 MA20 不远，支撑有效
+    4. 近期无重大利空
+  max_output: 5

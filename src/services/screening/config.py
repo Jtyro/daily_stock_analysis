@@ -157,6 +157,22 @@ def _resolve_strategies_dir() -> Path:
     return _parse_optional_path_env("STRATEGIES_DIR") or _default_strategies_dir()
 
 
+def _default_extra_strategies_dir() -> Path | None:
+    """Locally authored strategies live outside the bundled upstream mirror."""
+    candidate = _PACKAGE_DIR / "user_strategies"
+    return candidate if candidate.is_dir() else None
+
+
+def _resolve_extra_strategies_dir() -> Path | None:
+    explicit_extra = _parse_optional_path_env("SCREENING_EXTRA_STRATEGIES_DIR")
+    if explicit_extra is not None:
+        return explicit_extra
+    # STRATEGIES_DIR 的显式覆盖表示「只用这个目录」，保持该历史语义，不再叠加本地策略
+    if _parse_optional_path_env("STRATEGIES_DIR") is not None:
+        return None
+    return _default_extra_strategies_dir()
+
+
 @dataclass
 class Config:
     """Runtime configuration, loaded from env vars."""
@@ -199,6 +215,8 @@ class Config:
 
     # Strategy directory
     strategies_dir: Path = field(default_factory=_default_strategies_dir)
+    # 本地自定义策略目录；同名策略覆盖内置版本，用于避免修改上游内置策略包
+    extra_strategies_dir: Path | None = None
 
     # Optional deterministic industry/concept enrichment.
     industry_map_files: list[Path] = field(default_factory=list)
@@ -332,6 +350,7 @@ class Config:
                 "SNAPSHOT_FALLBACK_MAX_AGE_HOURS"
             ),
             strategies_dir=_resolve_strategies_dir(),
+            extra_strategies_dir=_resolve_extra_strategies_dir(),
             industry_map_files=[
                 Path(item)
                 for item in _parse_csv_env("INDUSTRY_MAP_FILES", [])

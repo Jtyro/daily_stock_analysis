@@ -40,6 +40,7 @@ _DAILY_FEATURE_DEFAULTS = {
     "body_pct": pd.NA,
     "pullback_to_ma20_pct": pd.NA,
     "consolidation_days_20d": pd.NA,
+    "consecutive_down_days": pd.NA,
     "volatility_20d_pct": pd.NA,
     "max_drawdown_20d_pct": pd.NA,
     "atr_20_pct": pd.NA,
@@ -1027,6 +1028,7 @@ def compute_daily_features(hist: pd.DataFrame) -> dict[str, object]:
         "rsi_status": rsi_status,
         "rsi14": None if rsi_value is None else round(float(rsi_value), 4),
         "signal_score": round(float(signal_score), 4),
+        "consecutive_down_days": _consecutive_down_days(close),
         **shape,
         **quality,
     }
@@ -1236,6 +1238,27 @@ def _atr_20_pct(df: pd.DataFrame) -> float | None:
     if pd.isna(atr) or last_close <= 0:
         return None
     return float(atr) / last_close * 100
+
+
+def _consecutive_down_days(close: pd.Series) -> int | None:
+    """Count trailing sessions whose close is lower than the previous close.
+
+    Pullback strategies need "已经连续跌了 N 天"，而快照只有当日涨跌幅，无法表达。
+    少于两根可用收盘价时返回 None，让调用方按「数据缺失」处理，
+    而不是把它当成「零连跌」误判为满足条件。
+    """
+    if close is None or len(close) < 2:
+        return None
+    values = pd.to_numeric(close, errors="coerce").dropna()
+    if len(values) < 2:
+        return None
+    down_days = 0
+    for index in range(len(values) - 1, 0, -1):
+        if float(values.iloc[index]) < float(values.iloc[index - 1]):
+            down_days += 1
+        else:
+            break
+    return int(down_days)
 
 
 def _consolidation_days(previous: pd.DataFrame, *, max_range_pct: float = 12.0) -> int | None:

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+- [改进] 「上升趋势回调」策略改为**收盘后 15:10** 运行（时限 110 分钟）：盘中日线尚未完结，会让 `consecutive_down_days`、均线、MACD 都基于不完整 K 线（“第二天跌”到收盘可能变涨）；收盘后数据才确定，也不再与 14:45 任务争抢时间窗。日线增强上限同步放宽到 550 只以覆盖全池（实测单只约 11.7 秒——`AkshareFetcher` 有进程级最小请求间隔，多线程会被串行化，故并发对耗时无帮助）。
+
+- [改进] 硬过滤新增 `exclude_kc_cy`：按代码排除科创板(688)与创业板(300/301)，用于规避 ±20% 涨跌幅带来的高波动；默认关闭，`capital_heat` 与 `uptrend_pullback` 已启用。
+
+- [新功能] 新增「上升趋势回调」选股策略与日线特征 `consecutive_down_days`（含 `consecutive_down_days_min/max` 硬过滤），用于表达「中期上升趋势中已连续下跌 N 天」的回调买点。
+
 - [改进] LLM 调用统一补齐瞬时故障重试：选股排序、无 Router 时的直连回退、Hermes、Agent 直连与图片识别此前在限流／超时／5xx 上不重试，现与 Router 一致重试 2 次；空响应不属于异常，不在该重试范围内。
 
 - [新功能] 新增 `scripts/dsa-start.ps1` / `dsa-start.cmd` 一键启动器，支持 start／stop／restart／status，并统一由 `DSA-Service` 计划任务承载手动启动与登录自启，避免出现重复实例。

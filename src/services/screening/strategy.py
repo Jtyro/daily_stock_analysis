@@ -181,8 +181,8 @@ _STYLE_KEYS = {
     "ui_badge",
 }
 _STRATEGY_DIR_CACHE: dict[
-    Path,
-    tuple[tuple[tuple[str, int, int, str], ...], dict[str, Strategy]],
+    tuple[Path, Path | None],
+    tuple[tuple[tuple[tuple[str, int, int, str], ...], ...], dict[str, Strategy]],
 ] = {}
 
 
@@ -246,28 +246,49 @@ def load_strategy(filepath: Path) -> Strategy:
     )
 
 
-def load_all_strategies(strategies_dir: Path) -> dict[str, Strategy]:
-    """Load all strategies from a directory."""
+def load_all_strategies(
+    strategies_dir: Path,
+    extra_dir: Path | None = None,
+) -> dict[str, Strategy]:
+    """Load all strategies from a directory, then overlay an optional extra directory.
+
+    ``strategies_dir`` is the bundled package and is expected to stay a faithful
+    mirror of the upstream release (see the bundled-notice contract tests).
+    ``extra_dir`` is for locally authored strategies: its files are merged in
+    afterwards, and a matching ``name`` overrides the bundled version, so local
+    additions and tweaks never require editing the bundled package.
+    """
     resolved_dir = strategies_dir.resolve()
-    signature = _strategy_dir_signature(resolved_dir)
-    cached = _STRATEGY_DIR_CACHE.get(resolved_dir)
+    resolved_extra = extra_dir.resolve() if extra_dir is not None else None
+    signature = (
+        _strategy_dir_signature(resolved_dir),
+        _strategy_dir_signature(resolved_extra) if resolved_extra is not None else (),
+    )
+    cache_key = (resolved_dir, resolved_extra)
+    cached = _STRATEGY_DIR_CACHE.get(cache_key)
     if cached is not None and cached[0] == signature:
         return dict(cached[1])
 
-    strategies = {}
-    if not strategies_dir.is_dir():
-        _STRATEGY_DIR_CACHE[resolved_dir] = (signature, strategies)
-        return strategies
-    for f in sorted(strategies_dir.glob("*.yaml")):
-        try:
-            s = load_strategy(f)
-            if s.screening.enabled:
-                strategies[s.name] = s
-        except Exception as e:
-            logger.warning("Failed to load strategy %s: %s", f.name, e)
-            continue
-    _STRATEGY_DIR_CACHE[resolved_dir] = (signature, dict(strategies))
+    strategies = _load_strategy_files(resolved_dir)
+    if resolved_extra is not None:
+        strategies.update(_load_strategy_files(resolved_extra))
+    _STRATEGY_DIR_CACHE[cache_key] = (signature, dict(strategies))
     return dict(strategies)
+
+
+def _load_strategy_files(directory: Path) -> dict[str, Strategy]:
+    """Load every enabled strategy YAML directly inside one directory."""
+    loaded: dict[str, Strategy] = {}
+    if not directory.is_dir():
+        return loaded
+    for filepath in sorted(directory.glob("*.yaml")):
+        try:
+            strategy = load_strategy(filepath)
+            if strategy.screening.enabled:
+                loaded[strategy.name] = strategy
+        except Exception as exc:  # noqa: BLE001 - 单个策略损坏不应影响其余策略
+            logger.warning("Failed to load strategy %s: %s", filepath.name, exc)
+    return loaded
 
 
 def _strategy_dir_signature(strategies_dir: Path) -> tuple[tuple[str, int, int, str], ...]:
@@ -284,15 +305,21 @@ def _strategy_dir_signature(strategies_dir: Path) -> tuple[tuple[str, int, int, 
     return tuple(signature)
 
 
-def list_strategies(strategies_dir: Path | None = None) -> list[StrategyInfo]:
+def list_strategies(
+    strategies_dir: Path | None = None,
+    extra_dir: Path | None = None,
+) -> list[StrategyInfo]:
     """List available screening strategies."""
     from src.services.screening.config import Config
     from src.services.screening.filter import requires_daily_features
 
     if strategies_dir is None:
-        strategies_dir = Config.from_env().strategies_dir
+        config = Config.from_env()
+        strategies_dir = config.strategies_dir
+        if extra_dir is None:
+            extra_dir = config.extra_strategies_dir
 
-    strategies = load_all_strategies(strategies_dir)
+    strategies = load_all_strategies(strategies_dir, extra_dir)
     infos: list[StrategyInfo] = []
     for s in strategies.values():
         daily_required = requires_daily_features(s.screening.hard_filters)
@@ -317,9 +344,12 @@ def list_strategies(strategies_dir: Path | None = None) -> list[StrategyInfo]:
     return infos
 
 
-def strategy_facets(strategies_dir: Path | None = None) -> dict[str, object]:
+def strategy_facets(
+    strategies_dir: Path | None = None,
+    extra_dir: Path | None = None,
+) -> dict[str, object]:
     """Return UI-ready filter facets for the strategy catalog."""
-    return strategy_facets_from_infos(list_strategies(strategies_dir))
+    return strategy_facets_from_infos(list_strategies(strategies_dir, extra_dir))
 
 
 def strategy_facets_from_infos(strategies: list[StrategyInfo]) -> dict[str, object]:

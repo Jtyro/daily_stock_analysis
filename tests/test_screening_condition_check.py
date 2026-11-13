@@ -15,7 +15,11 @@ from api.deps import get_config_dep
 from api.middlewares.error_handler import add_error_handlers
 from api.v1.endpoints import screening
 from src.config import Config
-from src.services.screening.filter import apply_hard_filters, check_hard_filters
+from src.services.screening.filter import (
+    SnapshotFieldMissingError,
+    apply_hard_filters,
+    check_hard_filters,
+)
 from src.services.screening.models import HardFilterConfig
 from src.services.screening.strategy import load_all_strategies
 
@@ -26,13 +30,15 @@ SNAPSHOT = {
     "total_mv": 10000000000, "pe_ratio": 8, "pb_ratio": 1, "change_pct": 0,
 }
 ALL_FIELDS = {
+    "code": "600000",
     "name": "Example", "price": 5, "amount": 5, "total_mv": 5,
     "pe_ratio": 5, "pb_ratio": 5, "volume_ratio": 5, "turnover_rate": 5,
     "change_pct": 5, "change_60d": 5, "ma_bullish": True,
     "price_above_ma20": True, "signal_score": 5, "macd_status": "bullish",
     "rsi_status": "bullish", "breakout_20d_pct": 5, "range_20d_pct": 5,
     "volume_ratio_20d": 5, "body_pct": 5, "pullback_to_ma20_pct": 5,
-    "consolidation_days_20d": 5, "volatility_20d_pct": 5,
+    "consolidation_days_20d": 5, "consecutive_down_days": 5,
+    "volatility_20d_pct": 5,
     "max_drawdown_20d_pct": 5, "atr_20_pct": 5,
 }
 
@@ -278,3 +284,28 @@ def test_unusable_data_is_conservatively_unknown_even_when_legacy_predicate_pass
     checks = check_hard_filters(row, filters)
     assert checks[0]["status"] == "missing"
     assert checks[0]["passed"] is None
+
+
+def test_exclude_kc_cy_drops_star_market_and_chinext_codes():
+    # 300/301 = 创业板，688 = 科创板，两者 ±20% 涨跌幅，按风险偏好排除
+    frame = pd.DataFrame([
+        {"code": "600000", "name": "沪主板"},
+        {"code": "000001", "name": "深主板"},
+        {"code": "300750", "name": "创业板"},
+        {"code": "301001", "name": "创业板注册制"},
+        {"code": "688981", "name": "科创板"},
+    ])
+    kept = apply_hard_filters(frame, HardFilterConfig(exclude_st=False, exclude_kc_cy=True))
+    assert list(kept["code"]) == ["600000", "000001"]
+
+
+def test_exclude_kc_cy_is_off_by_default():
+    # 现有策略不设置该键时行为必须完全不变
+    frame = pd.DataFrame([{"code": "300750", "name": "创业板"}])
+    assert len(apply_hard_filters(frame, HardFilterConfig(exclude_st=False))) == 1
+
+
+def test_exclude_kc_cy_missing_code_column_fails_loudly():
+    frame = pd.DataFrame([{"name": "no code column"}])
+    with pytest.raises(SnapshotFieldMissingError):
+        apply_hard_filters(frame, HardFilterConfig(exclude_st=False, exclude_kc_cy=True))

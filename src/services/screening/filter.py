@@ -31,6 +31,8 @@ _DAILY_FILTER_DEFAULTS = {
     "pullback_to_ma20_pct_max": None,
     "consolidation_days_20d_min": None,
     "consolidation_days_20d_max": None,
+    "consecutive_down_days_min": None,
+    "consecutive_down_days_max": None,
     "volatility_20d_pct_min": None,
     "volatility_20d_pct_max": None,
     "max_drawdown_20d_pct_min": None,
@@ -59,6 +61,9 @@ def apply_hard_filters(df: pd.DataFrame, filters: HardFilterConfig) -> pd.DataFr
                 "Missing required snapshot column for exclude_st filter: name"
             )
         mask &= ~result[name_col].str.contains(r"ST|退", na=False)
+
+    if filters.exclude_kc_cy:
+        mask = _filter_exclude_kc_cy(result, mask)
 
     # Numeric filters — each is optional
     mask = _filter_min(result, mask, ["amount", "成交额"], filters.amount_min)
@@ -93,6 +98,8 @@ def apply_hard_filters(df: pd.DataFrame, filters: HardFilterConfig) -> pd.DataFr
     mask = _filter_max(result, mask, ["pullback_to_ma20_pct"], filters.pullback_to_ma20_pct_max)
     mask = _filter_min(result, mask, ["consolidation_days_20d"], filters.consolidation_days_20d_min)
     mask = _filter_max(result, mask, ["consolidation_days_20d"], filters.consolidation_days_20d_max)
+    mask = _filter_min(result, mask, ["consecutive_down_days"], filters.consecutive_down_days_min)
+    mask = _filter_max(result, mask, ["consecutive_down_days"], filters.consecutive_down_days_max)
     mask = _filter_min(result, mask, ["volatility_20d_pct"], filters.volatility_20d_pct_min)
     mask = _filter_max(result, mask, ["volatility_20d_pct"], filters.volatility_20d_pct_max)
     mask = _filter_min(result, mask, ["max_drawdown_20d_pct"], filters.max_drawdown_20d_pct_min)
@@ -134,6 +141,7 @@ def check_hard_filters(snapshot: dict[str, object], filters: HardFilterConfig) -
     disabled = HardFilterConfig(exclude_st=False)
     aliases = {
         "exclude_st": ["name", "股票名称", "名称"],
+        "exclude_kc_cy": ["code", "代码", "股票代码"],
         "amount": ["amount", "成交额"],
         "price": ["price", "最新价", "现价"],
         "market_cap": ["total_mv", "总市值"],
@@ -169,7 +177,7 @@ def check_hard_filters(snapshot: dict[str, object], filters: HardFilterConfig) -
                 reason = "non_finite"
             else:
                 current = current.item() if hasattr(current, "item") else current
-        if name == "exclude_st" and reason is None and not isinstance(current, str):
+        if name.startswith("exclude_") and reason is None and not isinstance(current, str):
             reason = "invalid_text"
         missing = reason is not None
         passed = None
@@ -264,6 +272,8 @@ def hard_filter_rejection_summary(
     record_max("pullback_to_ma20_pct_max", ["pullback_to_ma20_pct"], filters.pullback_to_ma20_pct_max)
     record_min("consolidation_days_20d_min", ["consolidation_days_20d"], filters.consolidation_days_20d_min)
     record_max("consolidation_days_20d_max", ["consolidation_days_20d"], filters.consolidation_days_20d_max)
+    record_min("consecutive_down_days_min", ["consecutive_down_days"], filters.consecutive_down_days_min)
+    record_max("consecutive_down_days_max", ["consecutive_down_days"], filters.consecutive_down_days_max)
     record_min("volatility_20d_pct_min", ["volatility_20d_pct"], filters.volatility_20d_pct_min)
     record_max("volatility_20d_pct_max", ["volatility_20d_pct"], filters.volatility_20d_pct_max)
     record_min("max_drawdown_20d_pct_min", ["max_drawdown_20d_pct"], filters.max_drawdown_20d_pct_min)
@@ -319,6 +329,9 @@ def hard_filter_waterfall(
             )
         record("exclude_st", mask & ~df[name_col].str.contains(r"ST|退", na=False), [name_col])
 
+    if filters.exclude_kc_cy:
+        record("exclude_kc_cy", _filter_exclude_kc_cy(df, mask), ["code"])
+
     def record_min(label: str, columns: list[str], value: float | None) -> None:
         if value is not None:
             record(label, _filter_min(df, mask, columns, value), columns)
@@ -364,6 +377,8 @@ def hard_filter_waterfall(
     record_max("pullback_to_ma20_pct_max", ["pullback_to_ma20_pct"], filters.pullback_to_ma20_pct_max)
     record_min("consolidation_days_20d_min", ["consolidation_days_20d"], filters.consolidation_days_20d_min)
     record_max("consolidation_days_20d_max", ["consolidation_days_20d"], filters.consolidation_days_20d_max)
+    record_min("consecutive_down_days_min", ["consecutive_down_days"], filters.consecutive_down_days_min)
+    record_max("consecutive_down_days_max", ["consecutive_down_days"], filters.consecutive_down_days_max)
     record_min("volatility_20d_pct_min", ["volatility_20d_pct"], filters.volatility_20d_pct_min)
     record_max("volatility_20d_pct_max", ["volatility_20d_pct"], filters.volatility_20d_pct_max)
     record_min("max_drawdown_20d_pct_min", ["max_drawdown_20d_pct"], filters.max_drawdown_20d_pct_min)
@@ -395,6 +410,8 @@ def requires_daily_features(filters: HardFilterConfig) -> bool:
         filters.pullback_to_ma20_pct_max is not None,
         filters.consolidation_days_20d_min is not None,
         filters.consolidation_days_20d_max is not None,
+        filters.consecutive_down_days_min is not None,
+        filters.consecutive_down_days_max is not None,
         filters.volatility_20d_pct_min is not None,
         filters.volatility_20d_pct_max is not None,
         filters.max_drawdown_20d_pct_min is not None,
@@ -407,6 +424,25 @@ def requires_daily_features(filters: HardFilterConfig) -> bool:
 def without_daily_filters(filters: HardFilterConfig) -> HardFilterConfig:
     """Return a copy with daily K-line filters disabled."""
     return replace(filters, **_DAILY_FILTER_DEFAULTS)
+
+
+def _filter_exclude_kc_cy(df: pd.DataFrame, mask: pd.Series) -> pd.Series:
+    """Drop STAR Market (688xxx) and ChiNext (300xxx/301xxx) codes.
+
+    这两个板块涨跌幅上限为 ±20%，波动显著高于主板，属于按个人风险偏好
+    排除的标的。判定口径复用 `data_provider.base.is_kc_cy_stock`；用函数内
+    导入，避免 screening 包（当前完全不依赖 data_provider）新增模块级依赖。
+    """
+    if not mask.any():
+        return mask
+    code_col = _find_col(df, ["code", "代码", "股票代码"])
+    if not code_col:
+        raise SnapshotFieldMissingError(
+            "Missing required snapshot column for exclude_kc_cy filter: code"
+        )
+    from data_provider.base import is_kc_cy_stock
+
+    return mask & ~df[code_col].map(lambda value: is_kc_cy_stock(str(value)))
 
 
 def _find_col(df: pd.DataFrame, candidates: list[str]) -> str | None:
@@ -489,7 +525,6 @@ def _filter_in(
         )
     allowed_set = {str(item) for item in allowed}
     return mask & df[col_name].astype(str).isin(allowed_set)
-
 
 
 def _rejection_samples(

@@ -11,6 +11,8 @@ from datetime import datetime
 @dataclass
 class HardFilterConfig:
     exclude_st: bool = True
+    # 排除科创板(688)与创业板(300/301)：±20% 涨跌幅，波动显著高于主板
+    exclude_kc_cy: bool = False
     price_min: float | None = None
     price_max: float | None = None
     amount_min: float | None = None
@@ -42,6 +44,9 @@ class HardFilterConfig:
     pullback_to_ma20_pct_max: float | None = None
     consolidation_days_20d_min: int | None = None
     consolidation_days_20d_max: int | None = None
+    # 连续下跌天数（从最后一根日线往前数），用于「上升趋势中的连跌回调」类策略
+    consecutive_down_days_min: int | None = None
+    consecutive_down_days_max: int | None = None
     volatility_20d_pct_min: float | None = None
     volatility_20d_pct_max: float | None = None
     max_drawdown_20d_pct_min: float | None = None

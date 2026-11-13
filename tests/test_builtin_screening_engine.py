@@ -196,7 +196,7 @@ def test_pipeline_passes_daily_history_cache_settings_to_enrichment(monkeypatch)
         enriched.attrs["daily_source_health"] = {}
         return enriched
 
-    monkeypatch.setattr(screening_pipeline, "load_all_strategies", lambda _path: {"demo": strategy})
+    monkeypatch.setattr(screening_pipeline, "load_all_strategies", lambda _path, _extra=None: {"demo": strategy})
     monkeypatch.setattr(screening_pipeline, "fetch_snapshot_with_fallback", lambda *args, **kwargs: snapshot_df.copy())
     monkeypatch.setattr(screening_pipeline, "apply_hard_filters", lambda df, _filters: df.copy())
     monkeypatch.setattr(
@@ -433,7 +433,7 @@ def test_pipeline_uses_ranker_success_flag_instead_of_partial_llm_scores(monkeyp
             errors=["coverage below threshold"],
         )
 
-    monkeypatch.setattr(screening_pipeline, "load_all_strategies", lambda _path: {"demo": strategy})
+    monkeypatch.setattr(screening_pipeline, "load_all_strategies", lambda _path, _extra=None: {"demo": strategy})
     monkeypatch.setattr(screening_pipeline, "fetch_snapshot_with_fallback", lambda *args, **kwargs: snapshot_df.copy())
     monkeypatch.setattr(screening_pipeline, "apply_hard_filters", lambda df, _filters: df.copy())
     monkeypatch.setattr(
@@ -503,7 +503,7 @@ def test_default_scorecard_scores_full_pool_before_seeded_rotation(monkeypatch) 
         return original_variant(picks, **kwargs)
 
     run_ids = iter(f"{index:012d}" for index in range(20))
-    monkeypatch.setattr(screening_pipeline, "load_all_strategies", lambda _path: {"demo": strategy})
+    monkeypatch.setattr(screening_pipeline, "load_all_strategies", lambda _path, _extra=None: {"demo": strategy})
     monkeypatch.setattr(screening_pipeline, "fetch_snapshot_with_fallback", lambda *args, **kwargs: snapshot_df.copy())
     monkeypatch.setattr(screening_pipeline, "apply_hard_filters", lambda df, _filters: df.copy())
     monkeypatch.setattr(

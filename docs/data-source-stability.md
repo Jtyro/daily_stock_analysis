@@ -30,12 +30,14 @@ AkShare 的业绩预告、快报是按 `date=YYYYMMDD` 查询的全市场表，�
 | A 股个股日线 / 技术面 | TickPlus（首选推荐）、Efinance、Tencent、AkShare、Tushare、TickFlow、Pytdx、Baostock、YFinance | `DataFetcherManager` 按 priority 尝试；配置 `TUSHARE_TOKEN` 后 Tushare 自动进入候选源 | 单源失败后尝试下一个源；连续失败会短期熔断该源 |
 | 已登记 A 股指数日线 / 技术面 | Tencent、AkShare、TickFlow、YFinance | 当前 5 个 `IndexRegistry` 标的固定按 Tencent → AkShare → TickFlow → YFinance 尝试，不读取普通日 K 的 `*_PRIORITY` 配置 | 未配置、熔断、异常或空结果均继续下一源；全部失败返回空结果并记录汇总告警 |
 | A 股实时行情 | TickPlus（首选推荐）、Tencent、AkShare Sina、Efinance、AkShare EM、Tushare、TickFlow | `REALTIME_SOURCE_PRIORITY` 控制顺序，未显式设置顺序且配置 TickPlus Key 时自动首选 TickPlus；无 Key 时默认使用 Tencent / Sina 轻量源 | 失败源记录 `fallback_from`，成功源继续返回 |
-| A 股大盘复盘 | TickFlow、AkShare、Tushare、Efinance | 配置 `TICKFLOW_API_KEY` 后，复盘聚合的主指数和市场宽度优先尝试 TickFlow；不等同于单标的指数日线链 | TickFlow 权限不足或失败时回退 AkShare / Tushare / Efinance 链路 |
+| A 股大盘复盘 | TickFlow、AkShare、Tushare、Efinance、Tencent | 配置 `TICKFLOW_API_KEY` 后，复盘聚合的主指数和市场宽度优先尝试 TickFlow；不等同于单标的指数日线链 | 沿现有链路取数失败后，市场宽度最后尝试腾讯行情 |
 | 选股快照 | Tushare、Sina、Efinance、AkShare EM、EastMoney Datacenter | 有 `TUSHARE_TOKEN` 时自动把 `tushare` 放入快照优先级；否则使用免费源链路 | 选股引擎维护 source health；状态接口透出 snapshot/daily health |
 | 选股日线补特征 | `DataFetcherManager` | 选股引擎优先复用现有日线与缓存链路 | 现有链路失败后才回到引擎自身的日线源 |
 | 选股热点题材 | EastMoney provider、参考 AlphaSift 的 hotspot 实现、last-good cache | 未指定 provider 时默认使用 EastMoney provider | 实时失败时回退热点缓存；无缓存时返回稳定空态和可读错误 |
 | 港股 | Futu、Longbridge、YFinance、AkShare、Tushare | 配置 `FUTU_OPEND_HOST` 后 Futu 作为实时与基本面主源，按 `FUTU_HK_REALTIME_SOURCE_PRIORITY` 顺序尝试 | Futu 失败时回退 Longbridge / AkShare / YFinance；Longbridge 冷却或失败时继续回退 YFinance / 其他可用源 |
 | 美股 | Longbridge、YFinance、AkShare、Tushare、Finnhub、AlphaVantage、Stooq | 配置 Longbridge 凭证后参与美股日线/实时主链；YFinance 保持实时基础 fallback；Finnhub/AlphaVantage 可补充已有报价字段并参与日线链 | Longbridge 冷却或失败时实时主链回退 YFinance；两者都失败时不把补充源伪装成可独立返回报价的 fallback |
+
+Stooq 兜底报价使用报价日期之前最近一条日线的收盘价计算涨跌额、涨跌幅和振幅。如果报价日期缺失或无法取得有效昨收，Stooq 仍返回最新价格，其自身的衍生字段留空。行情管理器随后可能从已配置的其他美股行情源补充振幅。
 
 ## 统一数据能力只读契约
 
@@ -117,6 +119,12 @@ flowchart LR
 ```
 
 当前日线源熔断策略为连续失败 3 次后短期冷却约 5 分钟。它的目的不是永久禁用数据源，而是避免一个短时间不可用的源拖慢整批分析。
+
+对于需要按积分档位授权的 Tushare Pro（及 `TUSHARE_HTTP_URL` 兼容网关），系统额外提供**按接口（`api_name`）粒度的权限熔断跳过**：当某个高门槛接口（如 `cyq_chips`、`moneyflow_ind_ths`、`daily_basic`、`hk_daily` 等）返回 `40203` 或“没有访问该接口的权限 / 积分不足”时，不再重试且在当前 Token 作用域内自动冷却跳过该接口（默认 6 小时，更换 Token 立即刷新），后续股票不消耗每分钟配额直接回退备用源，同时保留同一 Token 下已有权限接口（如 `daily`、`trade_cal`、`stock_basic`）正常使用；“每分钟/每天最多访问”频次限流仍按配额限流处理，不会被误判为无权限。
+
+权限作用域同时区分接入地址：只统一 URL 协议和主机名的大小写，保留路径、查询参数及尾部斜杠。切换到大小写不同的网关路由后，Fetcher、选股快照及日线链路不会继承旧路由的权限冷却；选股日线同时重置连续失败计数，使 `source="auto"` 能重新优先尝试 Tushare。格式错误的接入地址由请求链路报告失败，权限作用域计算不会阻断备用源回退。
+
+日线管理器将上述权限拒绝（包括缓存命中）视为接口不可用，不计入整源的连续故障次数，也不清除此前的网络故障记录。因此连续查询无权限的 ETF `fund_daily` 不会禁用仍有权限的 A 股 `daily`，反向亦然。如果整源已因网络故障进入半开探测，权限拒绝会释放该次探测并回到原有短期冷却，避免半开名额被占用而无法恢复。HTTP 服务故障等仍按原有连续失败策略熔断。
 
 ## 选股与热点链路
 

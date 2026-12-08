@@ -8,6 +8,7 @@ import re
 import unicodedata
 from pathlib import Path
 from threading import RLock
+from types import MappingProxyType
 from typing import Dict, Iterable, Optional
 
 from src.data.stock_mapping import is_meaningful_stock_name
@@ -21,6 +22,9 @@ from src.services.stock_index_remote_service import (
 logger = logging.getLogger(__name__)
 
 _STOCK_INDEX_FILENAME = "stocks.index.json"
+# Sanity floors also protect packaged installs that have only the built static index.
+_A_SHARE_ROSTER_MINIMUMS = {"SH": 2_000, "SZ": 2_500, "BJ": 250}
+_A_SHARE_ROSTER_PATTERN = re.compile(r"[0-9]{6}\.(SH|SZ|BJ)")
 _EXPLICIT_INDEX_ALIAS_RE = re.compile(
     r"^(?:(?:sh|sz|csi)\d{6}|\d{6}\.(?:sh|sz|csi))$"
 )
@@ -206,7 +210,7 @@ def _get_stock_index_signature(index_path: Path) -> tuple[float, int] | None:
     try:
         stat_result = index_path.stat()
     except OSError as exc:
-        logger.debug("[股票名称] 读取股票索引元数据失败 %s: %s", index_path, exc)
+        logger.debug("[StockName] Failed to read stock index metadata %s: %s", index_path, exc)
         return None
     if not index_path.is_file():
         return None
@@ -292,13 +296,13 @@ def get_stock_name_index_map() -> Dict[str, str]:
                 else:
                     _STOCK_INDEX_CACHE = _load_stock_index_file(index_path)
                 logger.debug(
-                    "[股票名称] 已加载前端股票索引映射: %s (%d 条)",
+                    "[StockName] Loaded frontend stock index mapping: %s (%d entries)",
                     index_path,
                     len(_STOCK_INDEX_CACHE),
                 )
                 return _STOCK_INDEX_CACHE
             except (OSError, TypeError, ValueError) as exc:
-                logger.debug("[股票名称] 读取股票索引失败 %s: %s", index_path, exc)
+                logger.debug("[StockName] Failed to read stock index %s: %s", index_path, exc)
 
         _STOCK_INDEX_CACHE = {}
         return _STOCK_INDEX_CACHE
@@ -370,7 +374,7 @@ def get_stock_code_candidates_map() -> Dict[str, tuple[str, ...]]:
                     merged_candidates.setdefault(key, set()).update(values)
             except (OSError, TypeError, ValueError) as exc:
                 logger.debug(
-                    "[股票索引] 解析代码候选失败 %s: %s",
+                    "[StockIndex] Failed to parse code candidates from %s: %s",
                     index_path,
                     exc,
                 )
@@ -452,7 +456,7 @@ def _load_active_index_rows() -> list:
                     bundled_rows = rows
                     bundled_canonicals = {str(r[0]) for r in rows}
             except (OSError, TypeError, ValueError) as exc:
-                logger.debug("[股票索引] 解析 bundled 指数行失败 %s: %s", bundled_path, exc)
+                logger.debug("[StockIndex] Failed to parse bundled index rows from %s: %s", bundled_path, exc)
 
         # Second pass: pick the best candidate (remote preferred when it is a
         # legal superset of the bundled baseline).
@@ -484,7 +488,8 @@ def _load_active_index_rows() -> list:
                     missing = bundled_canonicals - candidate_canonicals
                     if missing:
                         logger.warning(
-                            "[股票索引] 指数候选 %s 缺少 bundled baseline canonical: %s — 回退 bundled",
+                            "[StockIndex] Index candidate %s is missing bundled baseline canonicals: %s - "
+                            "falling back to bundled",
                             index_path,
                             sorted(missing),
                         )
@@ -493,13 +498,50 @@ def _load_active_index_rows() -> list:
                 _CHAT_INDEX_PAYLOAD_CACHE = raw_items
                 return rows
             except (OSError, TypeError, ValueError) as exc:
-                logger.debug("[股票索引] 解析指数行失败 %s: %s", index_path, exc)
+                logger.debug("[StockIndex] Failed to parse index rows from %s: %s", index_path, exc)
 
         # All candidates failed or were skipped — empty registry + WARNING.
-        logger.warning("[股票索引] 所有指数候选均失败，指数注册表为空")
+        logger.warning("[StockIndex] All index candidates failed; index registry is empty")
         _ACTIVE_INDEX_ROWS_CACHE = []
         _CHAT_INDEX_PAYLOAD_CACHE = stock_only_fallback or []
         return _ACTIVE_INDEX_ROWS_CACHE
+
+
+def get_active_a_share_stock_codes() -> tuple[str, ...]:
+    """Select a sufficiently complete mainland equity roster for market statistics."""
+    remote_path = get_remote_stock_index_cache_path()
+    paths = get_stock_index_candidate_paths()
+    candidates = []
+    for index_path in _get_fresh_stock_index_candidates(paths, remote_path):
+        try:
+            rows = _load_stock_index_payload(index_path)
+            if _same_path(index_path, remote_path):
+                validate_stock_index_payload(rows)
+            codes = set()
+            for row in _extract_active_non_index_rows(rows):
+                code = str(row[0]).strip().upper()
+                if row[7] == "stock" and str(row[6]).upper() in {"CN", "BSE"} and _A_SHARE_ROSTER_PATTERN.fullmatch(code):
+                    codes.add(code)
+        except (OSError, TypeError, ValueError) as exc:
+            logger.debug("[StockIndex] Could not load equity roster from %s: %s", index_path, exc)
+            continue
+        counts = {exchange: sum(code.endswith(exchange) for code in codes) for exchange in _A_SHARE_ROSTER_MINIMUMS}
+        if any(counts[exchange] < minimum for exchange, minimum in _A_SHARE_ROSTER_MINIMUMS.items()):
+            logger.info("[StockIndex] Skipping incomplete equity roster %s: %s", index_path, counts)
+            continue
+        candidates.append((index_path, codes, counts))
+
+    # A recent search index can still be truncated. Check each exchange against the
+    # newest complete local copy before preferring it over the packaged roster.
+    if not candidates:
+        return ()
+    packaged = next((counts for path, _, counts in candidates if not _same_path(path, remote_path)), None)
+    for path, codes, counts in candidates:
+        if packaged and any(counts[exchange] * 100 < baseline * 98 for exchange, baseline in packaged.items()):
+            logger.info("[StockIndex] Skipping equity roster below packaged coverage %s: %s", path, counts)
+            continue
+        return tuple(sorted(codes))
+    return ()
 
 
 def get_chat_stock_lookup() -> dict:
@@ -536,9 +578,16 @@ def get_chat_stock_lookup() -> dict:
             for key in _build_lookup_keys(code, str(row[1])):
                 codes.setdefault(key.upper(), set()).add(identity)
                 codes.setdefault(_normalize_index_identity_key(key).upper(), set()).add(identity)
+        ordered_names = {key: tuple(sorted(values)) for key, values in names.items()}
+        first_char_buckets: dict[str, list[tuple[int, str]]] = {}
+        for idx, key in enumerate(ordered_names):
+            first_char_buckets.setdefault(key[0], []).append((idx, key))
         _CHAT_STOCK_LOOKUP_CACHE = {
-            "names": {key: tuple(sorted(values)) for key, values in names.items()},
-            "codes": {key: tuple(sorted(values)) for key, values in codes.items()},
+            "names": MappingProxyType(ordered_names),
+            "names_by_first_char": MappingProxyType(
+                {ch: tuple(items) for ch, items in first_char_buckets.items()}
+            ),
+            "codes": MappingProxyType({key: tuple(sorted(values)) for key, values in codes.items()}),
             "index_rows": index_rows,
         }
         return _CHAT_STOCK_LOOKUP_CACHE
